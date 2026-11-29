@@ -258,6 +258,55 @@ implement *from* it. Roughly ordered by impact ÷ effort.
   reach four real events before anyone noticed (`worker/README.md`). A single
   in-memory fixture module would catch a regression before it ships.
 
+- [ ] **Skip-to-content link** *(S, accessibility).* No page has a visually-hidden
+  "skip to main content" link. A keyboard or screen-reader visitor on every
+  page must tab through the full header — logo, nav items, the desktop
+  "More" disclosure, the language switcher — before reaching `<main>`.
+  Automated axe scans (`npm run audit:browser`) don't flag this because it's a
+  manual-navigation issue, not a static DOM violation; it's the kind of gap
+  that needs a person tabbing through the page to notice. A link that is
+  visually hidden until focused, jumping to `<main>` via `href="#main"`, is
+  the standard fix and touches only `BaseLayout.astro` and `global.css`.
+
+- [ ] **CSP violation reporting** *(S, security/maintainability).* `public/_headers`
+  sets a strict `'self'`-only CSP for both the public site and `/admin` but
+  has no `report-to`/reporting endpoint, so if a future change (or a
+  misconfigured intermediary) silently breaks it in production — the exact
+  failure mode CLAUDE.md warns about, "the page just silently stops working
+  in a browser that enforces the header" — nobody finds out except from a
+  visitor bug report. Cloudflare offers a built-in CSP-reporting endpoint;
+  wiring it up would surface a real-world violation immediately instead of
+  relying on someone noticing and complaining.
+
+- [ ] **`schema.org` `Person` markup for the board on `/members`** *(S/M, SEO).*
+  `src/lib/events.js`'s `eventJsonLd` and the homepage's `Organization` block
+  (`src/pages/[...locale]/index.astro`) are the only structured data the site
+  emits; `/members` — name, role, photo, bio per board member — has none.
+  Nesting a `Person` entry per member (name, role, image) under the existing
+  `Organization`'s `member` property, following the same build-time JSON-LD
+  pattern already used for events, would let the board show up correctly in
+  a Google knowledge panel for the club. `content/members/` stays untouched;
+  this only adds a render-time mapping, same shape as `eventJsonLd`.
+
+- [ ] **A real performance budget in CI, not just a manual report** *(M,
+  performance/maintainability).* `npm run audit:browser` captures paint
+  timings for five pages, but it's a scheduled/manual report with no pass/fail
+  threshold — nothing stops a future change (e.g. the AVIF or dark-mode ideas
+  above) from regressing LCP or CLS unnoticed, the same blind-spot pattern
+  CLAUDE.md calls out for the old translate Action. A lightweight Lighthouse
+  CI budgets file over the same already-audited pages, run in the existing
+  CI workflow, would turn "look at the screenshots" into an automatic gate.
+
+- [ ] **Run `check:links` on PRs that touch `content/**`, not only weekly**
+  *(S, maintainability).* `check:links` is a non-blocking external-link
+  report that currently only runs on the weekly schedule, so a board member's
+  `/admin` save that introduces a broken RSVP/registration URL (a typo'd
+  Eventbrite link, a dead UniClubs page) isn't caught for up to a week.
+  Triggering the same non-blocking report in CI whenever a PR changes
+  `content/**` — still report-only, not a merge gate — would shorten that
+  feedback loop to the PR that introduced the link instead of the next
+  Monday's scheduled run.
+
 ---
 
 ## 5. Everyday commands
