@@ -258,6 +258,185 @@ implement *from* it. Roughly ordered by impact ÷ effort.
   reach four real events before anyone noticed (`worker/README.md`). A single
   in-memory fixture module would catch a regression before it ships.
 
+- [ ] **Bump `zod` past `GHSA-mrhx-c7xc-m3w5`** *(S, security — worth a human
+  looking at sooner than next Monday).* `npm audit --omit=dev` currently
+  reports `zod <4.6.6`,
+  [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5)
+  (memory exhaustion validating oversized constrained collections, high
+  severity) and `fast-xml-parser <=5.12.0` (two moderate ReDoS-class
+  advisories) — both new since the 2026-09-08 "0 vulnerabilities" health
+  check at the top of this file, reconfirmed by this run on 2026-12-06.
+  `zod` is what `src/lib/schema.js` validates every `/admin` save and every
+  `content/**` build against, so an oversized submission is a realistic
+  trigger, not a theoretical one. The weekly agent cannot pick this up
+  itself even once eligible — `package.json`/`package-lock.json` and
+  `src/lib/schema.js` are all on the never-auto-merge list — so it needs a
+  human to run `npm audit fix`, `npm test`, `npm run build` and open the PR.
+
+- [ ] **Automate dependency update & vulnerability scanning** *(S,
+  maintainability/security).* There is no `.github/dependabot.yml` anywhere
+  in the repo and CI never runs `npm audit` — the advisories above were only
+  caught by running it by hand. Add a Dependabot config for the `npm` and
+  `github-actions` ecosystems (weekly, grouped minor/patch) and an
+  `npm audit --audit-level=high` step in `ci.yml`, failing the build on a new
+  high/critical advisory. Both are config-only, no application code, but
+  `ci.yml` and the dependency files are protected paths (§6), so this can
+  never self-merge regardless of who picks it up.
+
+- [ ] **Give the sitemap a real `lastmod` per page** *(S, SEO).* `astro.config.mjs`
+  passes `sitemap({ filter: isIndexable })` with no `serialize` callback, so
+  every one of the 66 URLs in `sitemap-index.xml` gets whatever timestamp
+  `@astrojs/sitemap` defaults to (effectively "now", identical for all of
+  them) instead of a date tied to the content that actually changed. Event
+  pages have a real `date`; `/events` and the homepage can derive one from the
+  nearest upcoming event; static pages (`/about`, `/join`, …) can reasonably
+  omit it rather than lie. A `serialize` function in the sitemap integration
+  config, fed from `src/lib/content.js`, would let crawlers tell a page that
+  changed from one that didn't.
+
+- [ ] **Mark untranslated member content with an explicit `lang` attribute**
+  *(S/M, accessibility).* `content/members/` has no `i18n` block at all by
+  design (CLAUDE.md: a bio is "a person describing themselves in their own
+  words" and machine translation once mangled one) — so a board member's name,
+  role and bio render verbatim on `/hr/about`, `/de/about`, etc. (confirmed:
+  neither `MemberLead.astro` nor `MemberRow.astro` sets a `lang` override),
+  inside a page whose `<html lang>` is `hr` or `de`. A screen reader then
+  reads English (or whatever language the bio happens to be in) in that
+  locale's voice. Wrapping each rendered bio/role in a `<span lang="…">`
+  matching its actual written language (a per-member field, or a one-time
+  audit if it's uniform) would fix the announcement without touching
+  translation policy or the schema's `.strict()` shape. Needs a short audit
+  of the 6 existing bios first to see whether one `lang` value covers all of
+  them.
+
+- [ ] **Add a reminder (`VALARM`) to generated `.ics` files** *(S, UX).*
+  `icsCalendar()` in `src/lib/events.js` emits `VEVENT` with no `VALARM`
+  sub-component, so a visitor who taps "add to calendar" on an `EventCard`
+  gets an entry with no reminder — most calendar apps default dated events to
+  "no alert". A single `BEGIN:VALARM` / `TRIGGER:-PT1H` (one hour before)
+  block is a few lines in the same function and has a `src/lib/events.test.js`
+  to extend; no schema or content change needed.
+
+- [ ] **Cache the Playwright/Chromium install in the weekly CI job** *(S,
+  maintainability / CI cost).* `ci.yml`'s scheduled run does
+  `npx playwright-core install --with-deps chromium` from scratch every Monday
+  (confirmed: no `actions/cache` step covers it — only `setup-node`'s own
+  `cache: npm`). An `actions/cache` step keyed on the installed
+  `playwright-core` version would skip that download+install most weeks and
+  only pay for it again when the pinned version bumps.
+
+- [ ] **Give `/events.xml` an image per event** *(S, polish).* `eventRssItem()`
+  (`src/lib/events.js`) emits `title`/`pubDate`/`description`/`link` but never
+  the event's photo, even though every dated event has one (`src/lib/images.js`
+  resolves it for the page already). `@astrojs/rss` supports a per-item
+  `enclosure` (`{ url, length, type }`); wiring the event's own image through
+  would let anything consuming the feed — a Discord/Slack RSS bridge, an
+  auto-poster — show a thumbnail instead of bare text. Needs the image's
+  public byte length for `enclosure.length`, which `resolveImage()` doesn't
+  currently expose, so check what Astro's asset pipeline makes available
+  before committing to the approach.
+
+- [ ] **The mobile nav toggle has no no-script fallback, unlike its sibling
+  disclosures** *(S/M, accessibility/resilience).* `Header.astro`'s own
+  comments explain why the "More" menu and the language switcher are native
+  `<details>` elements rather than script-driven: it opens, closes and takes
+  keyboard focus with no script and no CSP cost. The primary hamburger menu
+  (`.nav-toggle` + `#main-nav`) doesn't follow that pattern — `global.css`'s
+  narrow-viewport block hides `.main-nav` unconditionally below the nav
+  breakpoint, and only `BaseLayout`'s client script adds `.is-open` to undo
+  it on a click. If that script fails to load — a flaky connection, a CDN
+  hiccup, a CSP misconfiguration caught too late — a visitor on any phone
+  sees the logo and a button that does nothing, with no way to reach
+  Home/About/Events/Members/Buddy. Confirmed: no `<noscript>` block and no
+  CSS-only fallback anywhere in `Header.astro` or `global.css` for this one
+  control. Worth a decision, not just a reflex: switching it to the same
+  `<details>` primitive changes its animation and layout (it's currently an
+  absolutely-positioned overlay panel, not an inline disclosure), so this
+  needs a real look before coding, not a drop-in swap.
+
+- [ ] **`audit:browser` never opens a disclosure before screenshotting or
+  running axe** *(S/M, accessibility/maintainability).* `scripts/browser-audit.mjs`
+  loads each target cold (`page.goto`, then `axe.run` and a full-page
+  screenshot) and never clicks anything (confirmed: no `.click(` anywhere in
+  the script). Three interactive disclosures ship on these very pages — the
+  mobile nav, the language switcher / "More" menu, and an `UpcomingEvent`
+  card's expand toggle, which reveals the OpenStreetMap `<iframe>` — and none
+  of their *open* states has ever been captured by a screenshot or scanned by
+  axe in CI. A contrast or focus-order bug that only exists once a card is
+  expanded would pass every run clean. Add one more target per interactive
+  page that clicks the toggle before capturing, reusing the existing
+  axe/screenshot code path — no new dependency.
+
+- [ ] **`audit:browser`'s axe scan discards every "moderate" finding before
+  it is ever written down** *(S, accessibility).* `scripts/browser-audit.mjs`
+  filters `result.violations` to `["serious", "critical"]` before pushing
+  into `report.json`, so a moderate-impact finding (a borderline contrast
+  ratio, a redundant or missing landmark) isn't just non-blocking — it is
+  discarded in the same step that decides pass/fail and never appears in the
+  artifact a human reviews afterward either. Keep the pass/fail gate exactly
+  as it is (serious/critical only, per CLAUDE.md's own description of this
+  script), but also record moderate findings as a separate field in
+  `report.json` so a maintainer skimming the PNGs after a scheduled run has
+  the fuller picture instead of nothing.
+
+- [ ] **HTML pages have no explicit `Cache-Control` in `public/_headers`**
+  *(S/M, performance).* The global `/*` block sets every security header
+  (`X-Content-Type-Options`, `Strict-Transport-Security`, `Referrer-Policy`,
+  `Permissions-Policy`, the CSP) but no `Cache-Control` at all (confirmed by
+  reading the file), while every other path in it (`/_astro/*`, `/assets/*`,
+  `/assets/fonts/*`, `/events/*.ics`, `/images/*`, `/admin/*`) states its
+  caching intent explicitly, immutable or not, with a comment explaining why.
+  HTML is the one response type left to whatever Cloudflare's own default
+  heuristic happens to be for a static-assets Worker, which is an accident,
+  not a decision. A short, explicit rule — `Cache-Control: public,
+  max-age=300, must-revalidate` (five minutes: long enough to help a repeat
+  visit inside one browsing session, short enough that an `/admin` save
+  reaches a visitor well within one Cloudflare rebuild) — would make it a
+  documented choice like everything else in this file, rather than leaving
+  the one path every visitor actually requests as the one case nobody
+  decided on.
+
+- [ ] **CSP violation reporting** *(S, security/maintainability).*
+  `public/_headers` sets a strict `'self'`-only CSP for both the public site
+  and `/admin` but has no `report-to`/reporting endpoint (confirmed: no
+  `report-to`/`report-uri` token in the file), so if a future change (or a
+  misconfigured intermediary) silently breaks it in production — the exact
+  failure mode CLAUDE.md warns about, "the page just silently stops working
+  in a browser that enforces the header" — nobody finds out except from a
+  visitor bug report. Cloudflare offers a built-in CSP-reporting endpoint;
+  wiring it up would surface a real-world violation immediately instead of
+  relying on someone noticing and complaining.
+
+- [ ] **`schema.org` `Person` markup for the board on `/members`** *(S/M, SEO).*
+  `src/lib/events.js`'s `eventJsonLd` and the homepage's `Organization` block
+  (`src/pages/[...locale]/index.astro`) are the only structured data the site
+  emits; `/members` — name, role, photo, bio per board member — has none.
+  Nesting a `Person` entry per member (name, role, image) under the existing
+  `Organization`'s `member` property, following the same build-time JSON-LD
+  pattern already used for events, would let the board show up correctly in
+  a Google knowledge panel for the club. `content/members/` stays untouched;
+  this only adds a render-time mapping, same shape as `eventJsonLd`.
+
+- [ ] **A real performance budget in CI, not just a manual report** *(M,
+  performance/maintainability).* `npm run audit:browser` captures paint
+  timings for five pages, but it's a scheduled/manual report with no
+  pass/fail threshold — nothing stops a future change (e.g. the AVIF or
+  dark-mode ideas above) from regressing LCP or CLS unnoticed, the same
+  blind-spot pattern CLAUDE.md calls out for the old translate Action. A
+  lightweight Lighthouse CI budgets file over the same already-audited
+  pages, run in the existing CI workflow, would turn "look at the
+  screenshots" into an automatic gate.
+
+- [ ] **Run `check:links` on PRs that touch `content/**`, not only weekly**
+  *(S, maintainability).* `check:links` is a non-blocking external-link
+  report that currently only runs on the weekly schedule (confirmed in
+  `ci.yml`), so a board member's `/admin` save that introduces a broken
+  RSVP/registration URL (a typo'd Eventbrite link, a dead UniClubs page)
+  isn't caught for up to a week. Triggering the same non-blocking report in
+  CI whenever a PR changes `content/**` — still report-only, not a merge
+  gate — would shorten that feedback loop to the PR that introduced the link
+  instead of the next Monday's scheduled run.
+
 ---
 
 ## 5. Everyday commands
